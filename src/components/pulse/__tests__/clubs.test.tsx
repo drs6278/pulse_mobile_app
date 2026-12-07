@@ -22,10 +22,19 @@ jest.mock('../community', () => ({ VoteButtons: () => null }));
 jest.mock('../event-form', () => ({ EventFormFields: () => null }));
 jest.mock('../ui', () => {
   const { View, Text, Pressable } = jest.requireActual<typeof import('react-native')>('react-native');
+  const Box = ({ children }: { children?: React.ReactNode }) => <View>{children}</View>;
   return {
-    Screen: ({ children }: { children: React.ReactNode }) => <View>{children}</View>, TitleHeader: () => null,
+    Screen: ({ children, footer }: { children: React.ReactNode; footer?: React.ReactNode }) => <View>{children}{footer}</View>,
+    TitleHeader: ({ right }: { right?: React.ReactNode }) => <View>{right}</View>,
     PulseText: ({ children }: { children: React.ReactNode }) => <Text>{children}</Text>,
     Button: ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) => <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress}><Text>{label}</Text></Pressable>,
+    IconButton: ({ label, onPress, disabled }: { label: string; onPress: () => void; disabled: boolean }) => <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} />,
+    Card: Box, InfoCard: Box, PreviewLink: Box,
+    Section: ({ title, children }: { title: string; children: React.ReactNode }) => <View><Text>{title}</Text>{children}</View>,
+    InfoRow: ({ title, detail }: { title?: string; detail?: string }) => <View><Text>{title}</Text>{!!detail && <Text>{detail}</Text>}</View>,
+    InlineMessage: ({ text }: { text?: string | null }) => text ? <Text>{text}</Text> : null,
+    EmptyState: ({ title }: { title: string }) => <Text>{title}</Text>,
+    LoadingState: () => null, PulseIcon: () => null, SegmentedControl: () => null,
   };
 });
 jest.mock('../profile/controls', () => {

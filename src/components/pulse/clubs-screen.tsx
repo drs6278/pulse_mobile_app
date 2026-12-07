@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Image } from 'expo-image';
-import { communityRpc, emptyClub, summaries, type Club, type ClubDraft, type ClubMember, type ClubRole } from '@/lib/community';
+import { PulseColors as C, PulseRadius, PulseSpacing } from '@/constants/pulse-theme';
+import { communityRpc, emptyClub, summaries, type Club, type ClubDraft, type ClubMember, type ClubRole, type Engagement } from '@/lib/community';
 import { useUserResource } from '@/hooks/use-user-resource';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/providers/auth-provider';
@@ -12,10 +13,16 @@ import { useSavedEvents } from '@/providers/saved-events-provider';
 import { defaultEventDraft, eventRow, validateNewEventDraft } from '@/lib/event-create';
 import { EventFormFields } from './event-form';
 import { ClubEventVisibility } from './club-event-visibility';
-import { Screen, TitleHeader } from './ui';
-import { ProfileButton, ProfileField, ProfileLink, ProfileMessage, ProfileText } from './profile/controls';
+import { Button, Card, EmptyState, IconButton, InfoCard, InfoRow, InlineMessage, LoadingState, PreviewLink, PulseIcon, PulseText, Screen, Section, SegmentedControl, TitleHeader } from './ui';
+import { ProfileField } from './profile/controls';
 import { ClubRestrictions, ClubReviews, ClubTextAction, ClubToolsPanel, OrganizerComposer } from './club-tools';
 import { VoteButtons } from './community';
+
+const clubFields = [
+  ['name', 'Name'], ['description', 'Description'], ['category', 'Category'], ['contact', 'Contact'],
+  ['website', 'Website'], ['meeting_location', 'Meeting location'], ['image_url', 'Image URL'],
+] as const;
+const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 export default function ClubsScreen() {
   const params = useLocalSearchParams<{ id?: string | string[] }>();
@@ -66,57 +73,168 @@ function ClubSession({ id }: { id?: string }) {
   }
   const membership = (club: string, action: string, user = resource.userId) => communityRpc('manage_club_member', { p_club: club, p_action: action, p_user: user });
   const confirm = (message: string, label: string, action: () => Promise<unknown>) => setConfirmation({ message, label, action });
-  return <Screen header={<TitleHeader title={id ? 'Club details' : 'Clubs'} />} onRefresh={resource.refresh} refreshing={resource.loading}><View style={{ padding: 16, gap: 16 }}>
-    <ProfileMessage error text={error || resource.error} />
-    <ProfileButton label="Refresh clubs" disabled={busy || resource.loading} onPress={resource.refresh} />
-    {!id && <><ProfileButton label="Create club" disabled={busy} onPress={() => { setDraft({ ...emptyClub }); setEditing(null); }} /><ProfileButton label={top ? 'Sort: Top' : 'Sort: Alphabetical'} disabled={busy} onPress={() => { setTop(v => !v); setPage(0); }} /></>}
-    {draft && (!editing || admin) && <View style={{ gap: 12 }}><ProfileText title>{editing ? 'Edit club' : 'Create club'}</ProfileText>
-      {(['name', 'description', 'category', 'contact', 'website', 'meeting_location', 'image_url'] as const).map(field => <ProfileField key={field} label={field.replaceAll('_', ' ')} value={draft[field]} editable={!busy} multiline={field === 'description'} maxLength={field === 'description' ? 4000 : field === 'name' ? 100 : 500} onChangeText={value => setDraft({ ...draft, [field]: value })} />)}
-      <ProfileText muted>Website and optional image URL must use HTTPS.</ProfileText>
-      <ProfileButton label={draft.approval_required ? 'Joining: Admin approval' : 'Joining: Open'} disabled={busy} onPress={() => setDraft({ ...draft, approval_required: !draft.approval_required })} />
-      <ProfileButton label="Save club" disabled={busy || !draft.name.trim() || !draft.description.trim()} onPress={() => void run(async () => { const clubId = await communityRpc<string>('save_club', { p_draft: draft, p_id: editing }); if (alive.current) { setDraft(null); if (!editing) router.push({ pathname: '/clubs', params: { id: clubId } }); } })} />
-      <ProfileButton label="Cancel editing" disabled={busy} onPress={() => setDraft(null)} />
-    </View>}
-    {resource.loading && <ProfileText>Loading clubs…</ProfileText>}
-    {data && !data.clubs.length && <ProfileText>{id ? 'This club is unavailable.' : 'No clubs found.'}</ProfileText>}
-    {data?.clubs.map(club => <View key={club.id} style={{ gap: 12 }}>
-      <ProfileLink href={{ pathname: '/clubs', params: { id: club.id } }} label={club.deleted_at ? `${club.name} (deleted club)` : club.name} />
-      <ProfileText>{club.description}</ProfileText><ProfileText muted>{club.category}</ProfileText>
-      {!!club.image_url && <Image source={{ uri: club.image_url }} accessibilityLabel={`${club.name} image`} contentFit="cover" style={{ width: 96, height: 96, borderRadius: 48 }} />}
-      {data.values.find(v => v.id === club.id) && <VoteButtons kind="club" value={data.values.find(v => v.id === club.id)!} onChange={resource.refresh} />}
-      {id && <>
-        <ProfileText>{data.count} members · {club.approval_required ? 'Approval required' : 'Open membership'}</ProfileText>
-        <ProfileText>Contact: {club.contact || 'Not provided'}</ProfileText><ProfileText>Website: {club.website || 'Not provided'}</ProfileText><ProfileText>Meeting location: {club.meeting_location || 'Not provided'}</ProfileText>
-        {!club.deleted_at && <>
-          {own ? <><ProfileText>Your membership: {own.role} · {own.status}</ProfileText><ProfileButton label={own.status === 'pending' ? 'Cancel join request' : 'Leave club'} disabled={busy} onPress={() => own.status === 'pending' ? void run(() => membership(club.id, 'leave')) : confirm('Leave this club? Your RSVPs for its club-only events will be cancelled. Public event RSVPs are kept. The last admin must appoint another admin first.', 'Confirm leave club', () => membership(club.id, 'leave'))} /></> : <ProfileButton label={club.approval_required ? 'Request to join' : 'Join club'} disabled={busy} onPress={() => void run(() => membership(club.id, 'join'))} />}
-          <ClubToolsPanel label="Ratings and reviews"><ClubReviews club={club.id} canReview={own?.status === 'active'} /></ClubToolsPanel>
-          <ClubToolsPanel label="Report club"><ClubTextAction label="Reason for reporting" limit={1000} submit={body => communityRpc('report_club', { p_club: club.id, p_reason: body })} /></ClubToolsPanel>
+  const club = id ? data?.clubs[0] : undefined;
+  const engagement = (clubId: string) => data?.values.find(v => v.id === clubId);
+
+  // Pinned like the event page's RSVP bar: a pending confirmation, else the membership action.
+  const footer = confirmation
+    ? <View style={styles.footerStack}>
+      <PulseText variant="label">{confirmation.message}</PulseText>
+      <View style={styles.buttonRow}>
+        <View style={styles.fill}><Button label="Keep current settings" disabled={busy} onPress={() => setConfirmation(null)} /></View>
+        <View style={styles.fill}><Button label={confirmation.label} variant="danger" disabled={busy} onPress={() => void run(confirmation.action)} /></View>
+      </View>
+    </View>
+    : club && !club.deleted_at
+      ? own
+        ? <Button label={own.status === 'pending' ? 'Cancel join request' : 'Leave club'} disabled={busy} onPress={() => own.status === 'pending' ? void run(() => membership(club.id, 'leave')) : confirm('Leave this club? Your RSVPs for its club-only events will be cancelled. Public event RSVPs are kept. The last admin must appoint another admin first.', 'Confirm leave club', () => membership(club.id, 'leave'))} />
+        : <Button variant="primary" icon="people" label={club.approval_required ? 'Request to join' : 'Join club'} disabled={busy} onPress={() => void run(() => membership(club.id, 'join'))} />
+      : undefined;
+
+  const header = <TitleHeader title={id ? 'Club details' : 'Clubs'} right={<>
+    <IconButton icon="refresh" label="Refresh clubs" disabled={busy || resource.loading} onPress={resource.refresh} />
+    {!id && <IconButton icon="add" label="Create club" disabled={busy} onPress={() => { setDraft({ ...emptyClub }); setEditing(null); }} />}
+  </>} />;
+
+  return <Screen header={header} onRefresh={resource.refresh} refreshing={resource.loading} footer={footer}><View style={styles.content}>
+    <InlineMessage error text={error || resource.error} />
+    {draft && (!editing || admin) && <ClubForm draft={draft} editing={!!editing} busy={busy} onChange={setDraft} onCancel={() => setDraft(null)}
+      onSave={() => void run(async () => { const clubId = await communityRpc<string>('save_club', { p_draft: draft, p_id: editing }); if (alive.current) { setDraft(null); if (!editing) router.push({ pathname: '/clubs', params: { id: clubId } }); } })} />}
+    {resource.loading && !data && <LoadingState label="Loading clubs" />}
+    {data && !data.clubs.length && <EmptyState title={id ? 'This club is unavailable' : 'No clubs found'} message={id ? undefined : 'Create the first club for your campus.'} />}
+
+    {!id && data && <>
+      <SegmentedControl label="Sort clubs" options={['az', 'top'] as const} value={top ? 'top' : 'az'} formatLabel={value => value === 'top' ? 'Top rated' : 'A–Z'} onChange={value => { setTop(value === 'top'); setPage(0); }} />
+      {data.clubs.map(item => <ClubCard key={item.id} club={item} engagement={engagement(item.id)} onVote={resource.refresh} />)}
+      {(page > 0 || data.clubs.length >= 20) && <View style={styles.pager}>
+        <Button compact label="Previous clubs" disabled={busy || page === 0} onPress={() => setPage(v => v - 1)} />
+        <PulseText variant="label" tone="muted">Page {page + 1}</PulseText>
+        <Button compact label="Next clubs" disabled={busy || data.clubs.length < 20} onPress={() => setPage(v => v + 1)} />
+      </View>}
+    </>}
+
+    {club && data && <>
+      {!!club.image_url && <Image source={{ uri: club.image_url }} accessibilityLabel={`${club.name} image`} contentFit="cover" style={styles.hero} />}
+      <View style={{ gap: PulseSpacing.xs }}>
+        <View style={styles.badgeRow}>
+          <PulseText variant="label" tone="accent">{club.category}</PulseText>
+          {!!club.deleted_at && <View style={styles.dangerBadge}><PulseText variant="caption" tone="danger">Deleted</PulseText></View>}
+          {own && <View style={styles.roleBadge}><PulseText variant="caption" tone="accent">{own.status === 'pending' ? 'Request pending' : capitalize(own.role)}</PulseText></View>}
+        </View>
+        <PulseText variant="display" accessibilityRole="header">{club.name}</PulseText>
+        <PulseText variant="body" tone="muted">{club.description}</PulseText>
+      </View>
+      {engagement(club.id) && <VoteButtons kind="club" value={engagement(club.id)!} onChange={resource.refresh} />}
+      <InfoCard>
+        <InfoRow icon="attendees" title={`${data.count} members`} detail={club.approval_required ? 'Approval required to join' : 'Open membership'} />
+        <InfoRow icon="pin" title={club.meeting_location || 'Not provided'} detail="Meeting location" />
+        <InfoRow icon="account" title={club.contact || 'Not provided'} detail="Contact" />
+        <InfoRow icon="globe" title={club.website || 'Not provided'} detail="Website" />
+      </InfoCard>
+
+      <Section title="Upcoming events">
+        {data.events.length ? <InfoCard>
+          {data.events.map(event => <InfoRow key={event.id} icon="date" title={event.title} href={{ pathname: '/event', params: { id: event.id } }} />)}
+        </InfoCard> : <InlineMessage text="No upcoming events." />}
+        {(eventPage > 0 || data.moreEvents) && <View style={styles.pager}>
+          <Button compact label="Previous events" disabled={busy || eventPage === 0} onPress={() => setEventPage(v => v - 1)} />
+          <Button compact label="Next events" disabled={busy || !data.moreEvents} onPress={() => setEventPage(v => v + 1)} />
+        </View>}
+      </Section>
+
+      {!club.deleted_at && <>
+        {manager && <Section title="Organizer tools">
+          <Button icon="calendarAdd" label="Create club event" disabled={busy} onPress={() => setEventDraft({ ...defaultEventDraft(), visibility: 'public' })} />
+          {eventDraft && <Card>
+            <PulseText variant="heading">New club event</PulseText>
+            <EventFormFields draft={eventDraft} busy={busy} change={changes => setEventDraft({ ...eventDraft, ...changes })} />
+            <ClubEventVisibility value={eventDraft.visibility} disabled={busy} onChange={visibility => setEventDraft({ ...eventDraft, visibility })} />
+            <Button variant="primary" label="Publish club event" disabled={busy} onPress={() => void run(async () => { const errors = validateNewEventDraft(eventDraft); if (errors.length) throw new Error(errors.join('\n')); const eventId = await communityRpc<string>('create_club_event', { p_club: club.id, p_draft: eventRow(eventDraft) }); if (alive.current) { setEventDraft(null); router.push({ pathname: '/event', params: { id: eventId } }); } })} />
+            <Button variant="ghost" label="Cancel event draft" disabled={busy} onPress={() => setEventDraft(null)} />
+          </Card>}
           {admin && <>
+            <Button icon="edit" label="Edit club" disabled={busy} onPress={() => { setDraft(club); setEditing(club.id); }} />
             <OrganizerComposer club={club.id} />
             <ClubToolsPanel label="Event restrictions"><ClubRestrictions club={club.id} members={data.members} /></ClubToolsPanel>
           </>}
-          {manager && <ProfileButton label="Create club event" disabled={busy} onPress={() => setEventDraft({ ...defaultEventDraft(), visibility: 'public' })} />}
-          {admin && <ProfileButton label="Edit club" disabled={busy} onPress={() => { setDraft(club); setEditing(club.id); }} />}
-          {own?.status === 'active' && <><ProfileText title>Members</ProfileText>
-            {data.members.map(member => <View key={member.user_id} style={{ gap: 8 }}>
-              <ProfileLink href={{ pathname: '/student-profile', params: { id: member.user_id } }} label={member.display_name || 'Club member'} detail={`${member.role} · ${member.status}`} />
-              {admin && (member.status === 'pending' ? <><ProfileButton label="Approve member" disabled={busy} onPress={() => void run(() => membership(club.id, 'approve', member.user_id))} /><ProfileButton label="Reject request" disabled={busy} onPress={() => confirm('Reject this join request?', 'Confirm rejection', () => membership(club.id, 'reject', member.user_id))} /></> : <>
-                {(['member', 'officer', 'admin'] as ClubRole[]).filter(role => role !== member.role).map(role => <ProfileButton key={role} label={`Set role: ${role}`} disabled={busy} onPress={() => confirm(`Change ${member.display_name || 'this member'} to ${role}?`, 'Confirm role change', () => communityRpc('set_club_member_role', { p_club: club.id, p_user: member.user_id, p_role: role }))} />)}
-                <ProfileButton label="Remove member" danger disabled={busy} onPress={() => confirm('Remove this member? Their RSVPs for club-only events will be cancelled.', 'Confirm member removal', () => membership(club.id, 'remove', member.user_id))} />
-              </>)}
+        </Section>}
+
+        {own?.status === 'active' && <Section title="Members">
+          <InfoCard>
+            {data.members.map(member => <View key={member.user_id}>
+              <InfoRow icon="account" title={member.display_name || 'Club member'} detail={`${capitalize(member.role)} · ${member.status}`} href={{ pathname: '/student-profile', params: { id: member.user_id } }} />
+              {admin && <View style={styles.memberActions}>
+                {member.status === 'pending' ? <>
+                  <Button compact variant="primary" label="Approve member" disabled={busy} onPress={() => void run(() => membership(club.id, 'approve', member.user_id))} />
+                  <Button compact label="Reject request" disabled={busy} onPress={() => confirm('Reject this join request?', 'Confirm rejection', () => membership(club.id, 'reject', member.user_id))} />
+                </> : <>
+                  {(['member', 'officer', 'admin'] as ClubRole[]).filter(role => role !== member.role).map(role => <Button compact key={role} label={`Set role: ${role}`} disabled={busy} onPress={() => confirm(`Change ${member.display_name || 'this member'} to ${role}?`, 'Confirm role change', () => communityRpc('set_club_member_role', { p_club: club.id, p_user: member.user_id, p_role: role }))} />)}
+                  <Button compact variant="danger" label="Remove member" disabled={busy} onPress={() => confirm('Remove this member? Their RSVPs for club-only events will be cancelled.', 'Confirm member removal', () => membership(club.id, 'remove', member.user_id))} />
+                </>}
+              </View>}
             </View>)}
-            <ProfileButton label="Previous members" disabled={busy || memberPage === 0} onPress={() => setMemberPage(v => v - 1)} /><ProfileButton label="Next members" disabled={busy || data.members.length < 25} onPress={() => setMemberPage(v => v + 1)} />
-          </>}
-          {admin && <ProfileButton label="Delete club" danger disabled={busy} onPress={() => confirm('Delete this club and cancel its future events? Existing discussions are retained subject to event access rules.', 'Confirm club deletion', () => communityRpc('delete_club', { p_club: club.id }))} />}
-          {eventDraft && manager && <><EventFormFields draft={eventDraft} busy={busy} change={changes => setEventDraft({ ...eventDraft, ...changes })} /><ClubEventVisibility value={eventDraft.visibility} disabled={busy} onChange={visibility => setEventDraft({ ...eventDraft, visibility })} />
-            <ProfileButton label="Publish club event" disabled={busy} onPress={() => void run(async () => { const errors = validateNewEventDraft(eventDraft); if (errors.length) throw new Error(errors.join('\n')); const eventId = await communityRpc<string>('create_club_event', { p_club: club.id, p_draft: eventRow(eventDraft) }); if (alive.current) { setEventDraft(null); router.push({ pathname: '/event', params: { id: eventId } }); } })} /><ProfileButton label="Cancel event draft" disabled={busy} onPress={() => setEventDraft(null)} />
-          </>}
-        </>}
-        <ProfileText title>Upcoming events</ProfileText>{data.events.map(event => <ProfileLink key={event.id} href={{ pathname: '/event', params: { id: event.id } }} label={event.title} />)}
-        <ProfileButton label="Previous events" disabled={busy || eventPage === 0} onPress={() => setEventPage(v => v - 1)} /><ProfileButton label="Next events" disabled={busy || !data.moreEvents} onPress={() => setEventPage(v => v + 1)} />
+          </InfoCard>
+          {(memberPage > 0 || data.members.length >= 25) && <View style={styles.pager}>
+            <Button compact label="Previous members" disabled={busy || memberPage === 0} onPress={() => setMemberPage(v => v - 1)} />
+            <Button compact label="Next members" disabled={busy || data.members.length < 25} onPress={() => setMemberPage(v => v + 1)} />
+          </View>}
+        </Section>}
+
+        <View style={{ gap: PulseSpacing.sm }}>
+          <ClubToolsPanel label="Ratings and reviews"><ClubReviews club={club.id} canReview={own?.status === 'active'} /></ClubToolsPanel>
+          <ClubToolsPanel label="Report club"><ClubTextAction label="Reason for reporting" limit={1000} submit={body => communityRpc('report_club', { p_club: club.id, p_reason: body })} /></ClubToolsPanel>
+        </View>
+        {admin && <Button variant="danger" icon="trash" label="Delete club" disabled={busy} onPress={() => confirm('Delete this club and cancel its future events? Existing discussions are retained subject to event access rules.', 'Confirm club deletion', () => communityRpc('delete_club', { p_club: club.id }))} />}
       </>}
-    </View>)}
-    {confirmation && <View style={{ gap: 8 }}><ProfileText>{confirmation.message}</ProfileText><ProfileButton label={confirmation.label} danger disabled={busy} onPress={() => void run(confirmation.action)} /><ProfileButton label="Keep current settings" disabled={busy} onPress={() => setConfirmation(null)} /></View>}
-    {!id && <><ProfileButton label="Previous clubs" disabled={busy || page === 0} onPress={() => setPage(v => v - 1)} /><ProfileButton label="Next clubs" disabled={busy || !data || data.clubs.length < 20} onPress={() => setPage(v => v + 1)} /></>}
+    </>}
   </View></Screen>;
 }
+
+// A list card in the same family as the event feed card: image or icon tile, category, name, blurb.
+function ClubCard({ club, engagement, onVote }: { club: Club; engagement?: Engagement; onVote: () => void }) {
+  const name = club.deleted_at ? `${club.name} (deleted club)` : club.name;
+  return <View style={styles.card}>
+    <PreviewLink href={{ pathname: '/clubs', params: { id: club.id } }} label={name} style={styles.cardLink}>
+      {club.image_url
+        ? <Image source={{ uri: club.image_url }} accessibilityLabel={`${club.name} image`} contentFit="cover" style={styles.thumb} />
+        : <View style={[styles.thumb, styles.thumbIcon]}><PulseIcon name="people" color={C.accent} /></View>}
+      <View style={styles.fill}>
+        <PulseText variant="label" tone="accent">{club.category}</PulseText>
+        <PulseText variant="heading" numberOfLines={1}>{name}</PulseText>
+        <PulseText variant="label" tone="muted" numberOfLines={2}>{club.description}</PulseText>
+      </View>
+      <PulseIcon name="next" size={18} />
+    </PreviewLink>
+    {engagement && <View style={styles.cardFooter}><VoteButtons kind="club" value={engagement} onChange={onVote} /></View>}
+  </View>;
+}
+
+function ClubForm({ draft, editing, busy, onChange, onSave, onCancel }: { draft: ClubDraft; editing: boolean; busy: boolean; onChange: (draft: ClubDraft) => void; onSave: () => void; onCancel: () => void }) {
+  return <Card>
+    <PulseText variant="title" accessibilityRole="header">{editing ? 'Edit club' : 'Create club'}</PulseText>
+    {clubFields.map(([field, label]) => <ProfileField key={field} label={label} value={draft[field]} editable={!busy} multiline={field === 'description'} maxLength={field === 'description' ? 4000 : field === 'name' ? 100 : 500} onChangeText={value => onChange({ ...draft, [field]: value })} />)}
+    <PulseText variant="caption" tone="muted">Website and optional image URL must use HTTPS.</PulseText>
+    <PulseText variant="label">Joining</PulseText>
+    <SegmentedControl label="Joining" options={['open', 'approval'] as const} value={draft.approval_required ? 'approval' : 'open'} formatLabel={value => value === 'open' ? 'Open' : 'Admin approval'} onChange={value => onChange({ ...draft, approval_required: value === 'approval' })} />
+    <Button variant="primary" label="Save club" disabled={busy || !draft.name.trim() || !draft.description.trim()} onPress={onSave} />
+    <Button variant="ghost" label="Cancel editing" disabled={busy} onPress={onCancel} />
+  </Card>;
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  content: { padding: PulseSpacing.lg, gap: PulseSpacing.lg, paddingBottom: PulseSpacing.xxl },
+  hero: { width: '100%', height: 180, borderRadius: PulseRadius.lg, backgroundColor: C.surfaceRaised },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: PulseSpacing.sm },
+  dangerBadge: { paddingHorizontal: PulseSpacing.sm, paddingVertical: 2, borderRadius: PulseRadius.sm, borderWidth: 1, borderColor: C.danger },
+  roleBadge: { paddingHorizontal: PulseSpacing.sm, paddingVertical: 2, borderRadius: PulseRadius.sm, borderWidth: 1, borderColor: C.accent },
+  pager: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: PulseSpacing.sm },
+  memberActions: { flexDirection: 'row', flexWrap: 'wrap', gap: PulseSpacing.sm, paddingLeft: 36 + PulseSpacing.md, paddingBottom: PulseSpacing.sm },
+  footerStack: { gap: PulseSpacing.sm },
+  buttonRow: { flexDirection: 'row', gap: PulseSpacing.sm },
+  card: { borderRadius: PulseRadius.lg, overflow: 'hidden', backgroundColor: C.surface, borderWidth: 1, borderColor: C.border },
+  cardLink: { padding: PulseSpacing.md, flexDirection: 'row', alignItems: 'center', gap: PulseSpacing.md },
+  cardFooter: { paddingHorizontal: PulseSpacing.md, paddingVertical: PulseSpacing.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: C.border },
+  thumb: { width: 56, height: 56, borderRadius: PulseRadius.md, backgroundColor: C.surfaceRaised },
+  thumbIcon: { alignItems: 'center', justifyContent: 'center' },
+});

@@ -1,10 +1,12 @@
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, TextInput, View } from 'react-native';
 
 import { PulseColors as C } from '@/constants/pulse-theme';
 import { dateOptions, defaultEventFilters, eventCategories, eventSortLabels, eventSorts, validateEventFilters, type EventFilters } from '@/lib/event-filters';
-import { EVENTS_PER_PAGE } from '@/lib/event-query';
+import { EVENTS_PER_PAGE, FIT_SORT_LIMIT, eventInterval, type PulseEvent } from '@/lib/event-query';
+import { sortByScheduleFit } from '@/lib/schedule/recommendations';
+import { useCalendarEntries } from '@/hooks/use-calendar-entries';
 import { useEvents } from '@/providers/events-provider';
 import { useSavedEvents } from '@/providers/saved-events-provider';
 import { PreviewLink, PulseText, Screen, TitleHeader, usePulseScale } from './ui';
@@ -16,24 +18,49 @@ function TextButton({ label, onPress }: { label: string; onPress: () => void }) 
   return <Pressable accessibilityRole="button" onPress={onPress} style={{ minHeight: 44, justifyContent: 'center' }}><PulseText color={C.pink}>{label}</PulseText></Pressable>;
 }
 
+// For the "Fits my schedule" sort: ranks every loaded candidate against your schedule and RSVPs.
+function useFitRanking(candidates: PulseEvent[], enabled: boolean) {
+  const intervals = enabled ? candidates.flatMap(event => eventInterval(event) ?? []) : [];
+  const start = intervals.length ? Math.min(...intervals.map(item => item.start)) : 0;
+  const end = intervals.length ? Math.max(...intervals.map(item => item.end)) : 0;
+  const calendar = useCalendarEntries({ start, end });
+  return useMemo(() => {
+    if (!enabled) return null;
+    const busy = [...calendar.occurrences.filter(item => item.busy), ...calendar.events.map(item => ({ start: item.start, end: item.end, eventId: String(item.event.id) }))];
+    return { ranked: sortByScheduleFit(candidates, busy, calendar.complete), complete: calendar.complete };
+  }, [enabled, candidates, calendar]);
+}
+
 export function EventFeed() {
   const s = usePulseScale();
-  const { events, filters, loading, error, count, page, changePage, refresh } = useEvents();
+  const { events: loaded, filters, loading, error, count, page, changePage, refresh } = useEvents();
+  const fitRanking = useFitRanking(loaded, filters.sort === 'fits');
+  const pageItems = useMemo(() => fitRanking
+    ? fitRanking.ranked.slice(page * EVENTS_PER_PAGE, (page + 1) * EVENTS_PER_PAGE)
+    : loaded.map(event => ({ event, fit: undefined })), [fitRanking, loaded, page]);
+  const events = pageItems.map(item => item.event);
+  // Keyed on the visible ids, so vote counts aren't refetched on every render.
+  const ids = events.map(event => event.id).join(',');
   const saved = useSavedEvents();
   const [scores, setScores] = useState<Record<string, Engagement>>({});
   const [voteError, setVoteError] = useState('');
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
-  useEffect(() => { let active = true; if (events.length) void summaries('event', events.map(e => e.id)).then(rows => { if (active) { setScores(Object.fromEntries(rows.map(v => [v.id, v]))); setVoteError(''); } }).catch(e => { if (active) setVoteError(e.message); }); return () => { active = false; }; }, [events]);
+  useEffect(() => { let active = true; if (ids) void summaries('event', ids.split(',')).then(rows => { if (active) { setScores(Object.fromEntries(rows.map(v => [v.id, v]))); setVoteError(''); } }).catch(e => { if (active) setVoteError(e.message); }); return () => { active = false; }; }, [ids]);
   return <View style={{ padding: 14 * s, gap: 16 * s }}>
     <PulseText size={18}>{filters.categories.length ? filters.categories.join(', ') : 'All categories'} · {filters.date === 'Pick Date' ? filters.customDate : filters.date}</PulseText>
     {loading ? <ActivityIndicator accessibilityLabel="Loading events" color={C.pink} /> : error ? <View accessibilityRole="alert"><PulseText>{error}</PulseText><TextButton label="Try again" onPress={refresh} /></View> : <>
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><PulseText>{count} {count === 1 ? 'event' : 'events'} found</PulseText><TextButton label="Refresh" onPress={refresh} /></View>
       {events.length === 0 && <View style={{ gap: 12 }}><PulseText size={20}>No matching events</PulseText><PulseText color={C.muted}>Try another category or date, or check back later.</PulseText><PreviewLink href="/filters" label="Change filters"><PulseText color={C.pink}>Change filters</PulseText></PreviewLink></View>}
+      {fitRanking && events.length > 0 && <View>
+        <PulseText variant="label" tone="muted">Sorted by fit with your schedule and RSVPs.</PulseText>
+        {!fitRanking.complete && <PulseText variant="label" tone="muted">Your schedule isn’t fully loaded, so some events can’t be checked yet.</PulseText>}
+        {count >= FIT_SORT_LIMIT && <PulseText variant="label" tone="muted">Ranking the {FIT_SORT_LIMIT} soonest matches. Narrow the date or category to see more.</PulseText>}
+      </View>}
       <ProfileLink href="/clubs" label="Discover clubs" />
       <ProfileMessage error text={voteError} />
       {/* Shown once here; while it's set, every card's bookmark is disabled. */}
       {saved.error && <View><ProfileMessage error text={saved.error} /><TextButton label="Retry saved events" onPress={saved.refresh} /></View>}
-      {events.map(event => <EventCard key={event.id} event={event} engagement={scores[event.id]} onEngagementChange={value => setScores(previous => ({ ...previous, [event.id]: value }))} />)}
+      {pageItems.map(({ event, fit }) => <EventCard key={event.id} event={event} fit={fit} engagement={scores[event.id]} onEngagementChange={value => setScores(previous => ({ ...previous, [event.id]: value }))} />)}
       {count > EVENTS_PER_PAGE && <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
         {page > 0 ? <TextButton label="Previous" onPress={() => changePage(page - 1)} /> : <View />}
         <PulseText size={14}>Page {page + 1} of {Math.ceil(count / EVENTS_PER_PAGE)}</PulseText>

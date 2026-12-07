@@ -4,7 +4,9 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { PulseColors as C, PulseLayout, PulseRadius, PulseSpacing } from '@/constants/pulse-theme';
 import type { Engagement } from '@/lib/community';
 import type { PulseEvent } from '@/lib/event-query';
+import type { Compatibility } from '@/lib/schedule/types';
 import { useVote } from './community';
+import { fitLabels } from './schedule/fit-labels';
 import { useSaveEvent } from './save-event-button';
 import { EventPhoto } from './ui/event-photo';
 import { InlineMessage } from './ui/feedback';
@@ -33,10 +35,12 @@ export function eventDateLabel(value: string) {
 
 // The card is two siblings: the link (photo + text) and an action footer, so no buttons sit inside the link.
 // With a photo, the photo fills the link area and the text sits on a scrim at the bottom.
-export function EventCard({ event, engagement, onEngagementChange }: {
+export function EventCard({ event, engagement, onEngagementChange, fit }: {
   event: PulseEvent;
   engagement?: Engagement;
   onEngagementChange: (value: Engagement) => void;
+  /** Shown under the date and place when the feed is sorted by schedule fit. */
+  fit?: Compatibility;
 }) {
   const photo = event.pulse_image_path;
   const href = { pathname: '/event', params: { id: event.id } } as const;
@@ -54,6 +58,7 @@ export function EventCard({ event, engagement, onEngagementChange }: {
           <View style={styles.metaDivider} />
           <PulseText size={13} tone={photo ? 'default' : 'muted'} numberOfLines={1} style={{ flex: 1 }}>{event.location}</PulseText>
         </View>
+        {fit && <PulseText variant="label" tone={fit === 'unknown' && photo ? 'default' : fitLabels[fit].tone}>{fitLabels[fit].text}</PulseText>}
       </View>
     </PreviewLink>
     <View style={styles.footer}>

@@ -78,8 +78,14 @@ type EventSearch = { categories: string[]; start: string; end: string | null; ti
 // Ranked sorts run server-side; each RPC applies the same filters as the date query below.
 const rankedSorts = { top: 'list_top_events', going: 'list_most_attended_events' } as const;
 
+// "Fits my schedule" is ranked on the device against your schedule, so it loads
+// this many of the soonest matches (with their times) and pages through them locally.
+export const FIT_SORT_LIMIT = 200;
+
 export async function fetchEvents(client: SupabaseClient, search: EventSearch, page: number, signal: AbortSignal, sort: EventSort = 'date') {
-  const first = page * EVENTS_PER_PAGE;
+  const fits = sort === 'fits';
+  const first = fits ? 0 : page * EVENTS_PER_PAGE;
+  const last = fits ? FIT_SORT_LIMIT - 1 : first + EVENTS_PER_PAGE - 1;
   const run = (columns: string) => {
     let query = client.from('events').select(columns, { count: 'exact' })
       .gte('event_date', search.start)
@@ -87,12 +93,20 @@ export async function fetchEvents(client: SupabaseClient, search: EventSearch, p
     if (search.categories.length) query = query.in('category', search.categories);
     if (search.end) query = query.lte('event_date', search.end);
     if (search.title) query = query.ilike('title', `%${search.title}%`);
-    return query.range(first, first + EVENTS_PER_PAGE - 1).abortSignal(signal).returns<PulseEvent[]>();
+    return query.range(first, last).abortSignal(signal).returns<PulseEvent[]>();
   };
-  let response = await run(`${eventColumns},${eventPhotoColumn}`);
-  if (response.error && missingColumn(response.error)) response = await run(eventColumns);
+  // Fit ranking needs start/end times; older servers fall back to fewer columns.
+  const attempts = fits
+    ? [`${eventDetailsColumns},${eventPhotoColumn}`, eventDetailsColumns, `${eventColumns},${eventPhotoColumn}`, eventColumns]
+    : [`${eventColumns},${eventPhotoColumn}`, eventColumns];
+  let response = await run(attempts[0]);
+  for (const columns of attempts.slice(1)) {
+    if (!response.error || !missingColumn(response.error)) break;
+    response = await run(columns);
+  }
   const { data, error, count } = response;
   if (error) throw error;
+  if (fits) return { events: data ?? [], count: data?.length ?? 0 };
   if (sort !== 'date') {
     const ranked = await client.rpc(rankedSorts[sort], { p_start: search.start, p_end: search.end, p_categories: search.categories, p_title: search.title, p_offset: first }).abortSignal(signal);
     if (ranked.error) throw ranked.error;

@@ -1,10 +1,11 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, type Href } from 'expo-router';
 import { DateTime } from 'luxon';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, FlatList, View } from 'react-native';
-import { PulseColors as C } from '@/constants/pulse-theme';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, FlatList, Pressable, StyleSheet, View } from 'react-native';
+import { PulseColors as C, PulseRadius, PulseSpacing } from '@/constants/pulse-theme';
 import { useCalendarEntries } from '@/hooks/use-calendar-entries';
 import { fetchCalendarCandidates, type PulseEvent } from '@/lib/event-query';
+import { eventWhen } from '@/lib/event-time';
 import { freeWindows } from '@/lib/schedule/availability';
 import { rankEvents } from '@/lib/schedule/recommendations';
 import { defaultPreferences } from '@/lib/schedule/time';
@@ -15,16 +16,19 @@ import { supabase } from '@/lib/supabase';
 import { useEvents } from '@/providers/events-provider';
 import { useSchedule } from '@/providers/schedule-provider';
 import { useRSVPs } from '@/providers/rsvp-provider';
-import { PreviewLink, PulseText, Screen, TitleHeader } from '../ui';
+import { ActionSheet, Button, EmptyState, ErrorState, IconButton, InfoCard, InfoRow, InlineMessage, LoadingState, PreviewLink, PulseIcon, PulseText, Screen, SegmentedControl, TitleHeader } from '../ui';
 import { CalendarNavigation } from './calendar-navigation';
-import { Button, Disclosure, Loading, Message } from './controls';
+import { fitLabels } from './fit-labels';
+
+type Entry = { id: string; title: string; location: string | null | undefined; start: number; end: number; allDay: boolean; href: Href; kind: string };
+
 
 export default function CalendarScreen() {
   const schedule = useSchedule(), rsvps = useRSVPs();
   const preferences = schedule.data?.preferences ?? defaultPreferences();
   const zone = preferences.timezone;
   const [selected, setSelected] = useState(() => DateTime.now().setZone(zone).toISODate()!);
-  const list = useRef<FlatList>(null);
+  const list = useRef<FlatList<Entry>>(null);
   const [menu, setMenu] = useState(false);
   const [rsvpError, setRSVPError] = useState<string | null>(null), [canceling, setCanceling] = useState(false);
   async function cancelUnavailable(eventId: string) {
@@ -45,7 +49,7 @@ export default function CalendarScreen() {
     return () => clearInterval(timer);
   }, [refresh]));
   const selectedRange = { start: day.toMillis(), end: day.plus({ days: 1 }).toMillis() };
-  const entries = [
+  const entries: Entry[] = [
     ...calendar.occurrences.map(item => ({ id: item.id, title: item.title, location: item.location, start: item.start, end: item.end, allDay: item.allDay, href: { pathname: '/schedule-entry' as const, params: { id: item.seriesId, ...(schedule.data?.series.some(series => series.id === item.seriesId && hasMultipleOccurrences(series)) ? { occurrence: item.recurrenceKey } : {}) } }, kind: item.kind })),
     ...calendar.events.map(item => ({ id: `event:${item.event.id}`, title: item.event.title, location: item.event.location, start: item.start, end: item.end, allDay: !!item.event.pulse_all_day_start, href: { pathname: '/event' as const, params: { id: String(item.event.id) } }, kind: 'Pulse event' })),
   ].filter(item => item.start < selectedRange.end && selectedRange.start < item.end).sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
@@ -53,38 +57,96 @@ export default function CalendarScreen() {
     start: DateTime.fromISO(`${selected}T${preferences.day_start}`, { zone }).toMillis(),
     end: DateTime.fromISO(`${selected}T${preferences.day_end}`, { zone }).toMillis(),
   }, preferences.minimum_gap) : [];
-  const format = (value: number) => DateTime.fromMillis(value, { zone }).toFormat('ccc h:mm a');
-  return <Screen scroll={false} header={<TitleHeader title="Your calendar" right={<Button label="Schedule" expanded={menu} onPress={() => setMenu(!menu)} />} />} bottomBar activeTab="calendar">
+  const time = (value: number) => DateTime.fromMillis(value, { zone }).toFormat('h:mm a');
+  const isToday = selected === DateTime.now().setZone(zone).toISODate();
+  const addHref = { pathname: '/schedule-entry' as const, params: { date: selected } };
+  const header = <TitleHeader title="Your calendar" right={<>
+    <IconButton icon="refresh" label="Refresh calendar" onPress={refresh} />
+    <IconButton icon="more" label="Schedule options" onPress={() => setMenu(true)} />
+  </>} />;
+  return <Screen scroll={false} header={header} bottomBar activeTab="calendar">
     <CalendarNavigation selected={selected} zone={zone} onSelect={value => { setSelected(value); list.current?.scrollToOffset({ offset: 0, animated: false }); }} />
-    <FlatList ref={list} refreshing={calendar.loading} onRefresh={refresh} data={entries} keyExtractor={item => item.id} contentContainerStyle={{ padding: 16, gap: 12 }}
-      ListHeaderComponent={<View style={{ gap: 12, paddingBottom: 12 }}>
-        {menu && <View style={{ gap: 8 }}>
-          <PreviewLink href="/import-schedule" label="Import schedule" style={{ minHeight: 44, justifyContent: 'center' }}><PulseText>Import schedule</PulseText></PreviewLink>
-          <PreviewLink href={{ pathname: '/schedule-settings', params: { section: 'entries' } }} label="Manage entries" style={{ minHeight: 44, justifyContent: 'center' }}><PulseText>Manage entries</PulseText></PreviewLink>
-          <PreviewLink href={{ pathname: '/schedule-settings', params: { section: 'preferences' } }} label="Schedule preferences" style={{ minHeight: 44, justifyContent: 'center' }}><PulseText>Preferences</PulseText></PreviewLink>
-        </View>}
-        <PreviewLink href={{ pathname: '/schedule-entry', params: { date: selected } }} label="Add a class or commitment" style={{ minHeight: 48, padding: 12, borderRadius: 14, backgroundColor: C.pink, alignItems: 'center', justifyContent: 'center' }}><PulseText>Add entry</PulseText></PreviewLink>
-        <Message text={calendar.error} error />{calendar.error && <Button label="Retry calendar" onPress={refresh} />}{calendar.loading && <Loading />}
-        {!!calendar.unknown.length && <Message text={`${calendar.unknown.length} RSVP(s) have unknown times or are unavailable. Availability cannot be confirmed.`} />}
-        <PulseText size={20}>{day.toFormat('cccc, MMMM d')}</PulseText><Message text={`Times in ${zone.replace(/_/g, ' ')}`} />
+    <FlatList ref={list} refreshing={calendar.loading} onRefresh={refresh} data={entries} keyExtractor={item => item.id} contentContainerStyle={styles.content}
+      ListHeaderComponent={<View style={styles.section}>
+        <View style={styles.dayHeader}>
+          <View style={styles.fill}>
+            <PulseText variant="label" tone="accent">{isToday ? 'Today' : day.toFormat('cccc')}</PulseText>
+            <PulseText variant="title" accessibilityRole="header">{day.toFormat(isToday ? 'cccc, MMMM d' : 'MMMM d')}</PulseText>
+            <PulseText variant="caption" tone="muted">Times in {zone.replace(/_/g, ' ')}</PulseText>
+          </View>
+          <Button compact variant="primary" icon="add" label="Add" accessibilityLabel="Add a class or commitment" href={addHref} />
+        </View>
+        {calendar.error ? <ErrorState message={calendar.error} onRetry={refresh} retryLabel="Retry calendar" /> : calendar.loading && !entries.length && <LoadingState label="Loading schedule" />}
+        {!!calendar.unknown.length && <InlineMessage text={`${calendar.unknown.length} RSVP(s) have unknown times or are unavailable. Availability cannot be confirmed.`} />}
       </View>}
-      renderItem={({ item }) => <PreviewLink href={item.href} label={`Open ${item.title}`} style={{ backgroundColor: C.surface, padding: 14, borderRadius: 14, flexDirection: 'row', gap: 12 }}>
-        <View style={{ width: 80, gap: 4 }}><PulseText size={14}>{item.allDay ? 'All day' : DateTime.fromMillis(item.start, { zone }).toLocaleString(DateTime.TIME_SIMPLE)}</PulseText>{!item.allDay && <Message text={DateTime.fromMillis(item.end, { zone }).toFormat(item.end > selectedRange.end ? 'ccc h:mm a' : 'h:mm a')} />}</View>
-        <View style={{ flex: 1, gap: 6 }}><PulseText size={20}>{item.title}</PulseText><Message text={item.location} /><Message text={item.kind} /></View>
-      </PreviewLink>}
-      ListEmptyComponent={!calendar.loading && !calendar.error ? <Message text="No entries on this day. Add a class, commitment, or RSVP to a Pulse event." /> : undefined}
-      ListFooterComponent={<View style={{ gap: 14, paddingTop: 16 }}>
-        {calendar.unknown.map(item => <View key={String(item.event_id)} style={{ gap: 8 }}><PreviewLink href={{ pathname: '/event', params: { id: String(item.event_id) } }} label="Open RSVP with unknown time"><PulseText>{item.event?.title ?? 'Unavailable RSVP'}</PulseText></PreviewLink><Message text="Time unavailable. Review this RSVP before relying on free-time suggestions." /><Button label={`Cancel RSVP: ${item.event?.title ?? 'unavailable event'}`} disabled={canceling} onPress={() => void cancelUnavailable(String(item.event_id))} /></View>)}
-        <Message text={rsvpError} error />
-        {!calendar.complete && <Message text="Availability is not confirmed until your schedule and RSVP times are loaded successfully." />}
-        <Disclosure label="Available time" summary={calendar.complete ? `${windows.length} free ${windows.length === 1 ? 'window' : 'windows'} today` : 'Availability is not confirmed'}>
-        {!calendar.complete ? <Message text="Load a complete schedule and known RSVP times to calculate availability." /> : windows.length ? windows.map(window => <Message key={window.start} text={`${format(window.start)} – ${format(window.end)}`} />) : <Message text="No free windows meet your preferences on this day." />}
-        {calendar.complete && <Message text="Available time reflects your saved schedule and going RSVPs; it does not include other device calendars." />}
-        </Disclosure>
-        <Disclosure label="Activities this week"><Recommendations start={range.start} end={range.end} calendar={calendar} /></Disclosure>
+      ItemSeparatorComponent={() => <View style={styles.separator} />}
+      renderItem={({ item }) => <EntryCard entry={item} zone={zone} endsAfterDay={item.end > selectedRange.end} />}
+      ListEmptyComponent={!calendar.loading && !calendar.error ? <EmptyState title="Nothing scheduled" message="Add a class or commitment, or RSVP to a Pulse event to see it here." action={<Button label="Add entry" icon="add" href={addHref} />} /> : undefined}
+      ListFooterComponent={<View style={styles.footer}>
+        {!!calendar.unknown.length && <View style={styles.section}>
+          <PulseText variant="heading" accessibilityRole="header">Needs attention</PulseText>
+          {calendar.unknown.map(item => <InfoCard key={String(item.event_id)}>
+            <InfoRow icon="info" title={item.event?.title ?? 'Unavailable RSVP'} detail="Time unavailable. Review this RSVP before relying on free-time suggestions." href={{ pathname: '/event', params: { id: String(item.event_id) } }} />
+            <Button compact variant="danger" label="Cancel RSVP" accessibilityLabel={`Cancel RSVP: ${item.event?.title ?? 'unavailable event'}`} disabled={canceling} onPress={() => void cancelUnavailable(String(item.event_id))} />
+          </InfoCard>)}
+          <InlineMessage text={rsvpError} error />
+        </View>}
+        <CollapsibleSection title="Free time" summary={calendar.complete ? `${windows.length} free ${windows.length === 1 ? 'window' : 'windows'} ${isToday ? 'today' : 'this day'}` : 'Availability is not confirmed'}>
+          {!calendar.complete ? <InlineMessage text="Load a complete schedule and known RSVP times to calculate availability." />
+            : windows.length ? <InfoCard>{windows.map(window => <InfoRow key={window.start} icon="clock" title={`${time(window.start)} – ${time(window.end)}`} detail={duration(window.end - window.start)} />)}</InfoCard>
+            : <InlineMessage text="No free windows meet your preferences on this day." />}
+          {calendar.complete && <PulseText variant="caption" tone="muted">Free time reflects your saved schedule and going RSVPs; it does not include other device calendars.</PulseText>}
+        </CollapsibleSection>
+        <CollapsibleSection title="Activities this week" summary="Events that fit around your schedule">
+          <Recommendations start={range.start} end={range.end} calendar={calendar} />
+        </CollapsibleSection>
       </View>} />
+    {menu && <ActionSheet visible title="Schedule options" onClose={() => setMenu(false)} actions={[
+      { label: 'Import schedule', onPress: () => router.push('/import-schedule') },
+      { label: 'Manage entries', onPress: () => router.push({ pathname: '/schedule-settings', params: { section: 'entries' } }) },
+      { label: 'Preferences', onPress: () => router.push({ pathname: '/schedule-settings', params: { section: 'preferences' } }) },
+    ]} />}
   </Screen>;
 }
+
+function duration(ms: number) {
+  const minutes = Math.round(ms / 60000), hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return [hours && `${hours} hr`, rest && `${rest} min`].filter(Boolean).join(' ') || '0 min';
+}
+
+// One calendar entry: a time tile, then the same title/detail stack as the event page's info rows.
+function EntryCard({ entry, zone, endsAfterDay }: { entry: Entry; zone: string; endsAfterDay: boolean }) {
+  const start = DateTime.fromMillis(entry.start, { zone }), end = DateTime.fromMillis(entry.end, { zone });
+  const isEvent = entry.kind === 'Pulse event';
+  return <PreviewLink href={entry.href} label={`Open ${entry.title}`} style={styles.entry}>
+    <View style={[styles.timeTile, isEvent && styles.eventTile]}>
+      <PulseText variant="label" tone={isEvent ? 'accent' : 'default'}>{entry.allDay ? 'All day' : start.toFormat('h:mm')}</PulseText>
+      {!entry.allDay && <PulseText variant="caption" tone="muted">{start.toFormat('a')}</PulseText>}
+    </View>
+    <View style={styles.fill}>
+      <PulseText variant="label" tone={isEvent ? 'accent' : 'muted'}>{entry.kind}</PulseText>
+      <PulseText variant="body" numberOfLines={2}>{entry.title}</PulseText>
+      {!entry.allDay && <View style={styles.detail}><PulseIcon name="clock" size={14} /><PulseText variant="caption" tone="muted">{start.toFormat('h:mm a')} – {end.toFormat(endsAfterDay ? 'ccc h:mm a' : 'h:mm a')}</PulseText></View>}
+      {!!entry.location && <View style={styles.detail}><PulseIcon name="pin" size={14} /><PulseText variant="caption" tone="muted" numberOfLines={1}>{entry.location}</PulseText></View>}
+    </View>
+    <PulseIcon name="next" size={18} />
+  </PreviewLink>;
+}
+
+function CollapsibleSection({ title, summary, children }: { title: string; summary?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <View style={styles.section}>
+    <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={({ pressed }) => [styles.collapsible, pressed && styles.pressed]}>
+      <View style={styles.fill}>
+        <PulseText variant="heading">{title}</PulseText>
+        {!open && !!summary && <PulseText variant="label" tone="muted">{summary}</PulseText>}
+      </View>
+      <PulseIcon name={open ? 'chevronUp' : 'chevronDown'} size={20} color={C.accent} />
+    </Pressable>
+    {open && children}
+  </View>;
+}
+
 function Recommendations({ start, end, calendar }: { start: number; end: number; calendar: ReturnType<typeof useCalendarEntries> }) {
   const schedule = useSchedule(), rsvps = useRSVPs(), discovery = useEvents();
   const [fitsOnly, setFitsOnly] = useState(true);
@@ -99,14 +161,32 @@ function Recommendations({ start, end, calendar }: { start: number; end: number;
   }, [key, start, end, schedule.data, rsvps.data]);
   const current = result?.key === key ? result : null;
   const candidates = rankEvents((current?.events ?? []).filter(event => !discovery.filters.categories.length || discovery.filters.categories.includes(event.category as typeof discovery.filters.categories[number])), calendar.busy, calendar.complete && !!current && !current.error, schedule.data?.preferences.categories ?? [], (rsvps.data ?? []).filter(item => item.status === 'going').map(item => String(item.event_id)), fitsOnly);
-  return <View style={{ gap: 10 }}><PulseText size={20}>Activities this {end - start > 2 * 86400000 ? 'week' : 'day'}</PulseText>
-    <Message text="Uses your current category filter and category interests. Events without verified times are omitted." />
-    <Button label={fitsOnly ? '✓ Fits my schedule only' : 'Show all compatibility levels'} onPress={() => setFitsOnly(!fitsOnly)} />
-    {!current ? <Loading /> : current.error ? <Message error text={current.error} /> : <>
-      {!calendar.complete && <Message text="Compatibility is unknown until your schedule and RSVPs finish loading successfully." />}
-      {!candidates.length && <Message text="No matching activities in this range." />}
-      {candidates.slice(0, 20).map(item => <PreviewLink key={String(item.event.id)} href={{ pathname: '/event', params: { id: String(item.event.id) } }} label={`Open ${item.event.title}`} style={{ padding: 12, backgroundColor: '#20242D', borderRadius: 12 }}><PulseText>{item.event.title}</PulseText><Message text={`${item.event.category} · ${item.compatibility}`} /></PreviewLink>)}
-      {candidates.length > 20 && <Message text={`Showing the top 20 of ${candidates.length} ranked activities.`} />}
+  return <View style={styles.section}>
+    <SegmentedControl label="Show activities" options={['fits', 'all'] as const} value={fitsOnly ? 'fits' : 'all'} onChange={value => setFitsOnly(value === 'fits')} formatLabel={value => value === 'fits' ? 'Fits my schedule' : 'All'} />
+    <PulseText variant="caption" tone="muted">Uses your current category filter and category interests. Events without verified times are omitted.</PulseText>
+    {!current ? <LoadingState label="Loading activities" /> : current.error ? <InlineMessage error text={current.error} /> : <>
+      {!calendar.complete && <InlineMessage text="Compatibility is unknown until your schedule and RSVPs finish loading successfully." />}
+      {!candidates.length ? <InlineMessage text="No matching activities in this range." />
+        : <InfoCard>{candidates.slice(0, 20).map(item => {
+          const when = eventWhen(item.event);
+          return <InfoRow key={String(item.event.id)} icon="date" title={item.event.title} detail={`${item.event.category} · ${when.date}${when.time ? ` · ${when.time}` : ''}`} extra={fitLabels[item.compatibility]} href={{ pathname: '/event', params: { id: String(item.event.id) } }} />;
+        })}</InfoCard>}
+      {candidates.length > 20 && <InlineMessage text={`Showing the top 20 of ${candidates.length} ranked activities.`} />}
     </>}
   </View>;
 }
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  content: { padding: PulseSpacing.lg, flexGrow: 1 },
+  section: { gap: PulseSpacing.md, paddingBottom: PulseSpacing.lg },
+  footer: { paddingTop: PulseSpacing.xl, gap: PulseSpacing.sm },
+  dayHeader: { flexDirection: 'row', alignItems: 'flex-end', gap: PulseSpacing.md },
+  separator: { height: PulseSpacing.md },
+  entry: { padding: PulseSpacing.md, flexDirection: 'row', alignItems: 'center', gap: PulseSpacing.md, borderRadius: PulseRadius.lg, borderWidth: 1, borderColor: C.border, backgroundColor: C.surface },
+  timeTile: { width: 64, minHeight: 56, paddingVertical: PulseSpacing.sm, alignItems: 'center', justifyContent: 'center', borderRadius: PulseRadius.md, backgroundColor: C.surfaceRaised },
+  eventTile: { borderWidth: 1, borderColor: C.accent },
+  detail: { flexDirection: 'row', alignItems: 'center', gap: PulseSpacing.xs },
+  collapsible: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: PulseSpacing.md },
+  pressed: { opacity: 0.55 },
+});

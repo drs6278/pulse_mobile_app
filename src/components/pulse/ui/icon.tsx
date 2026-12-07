@@ -17,6 +17,7 @@ const symbols = {
   chevronDown: ['chevron.down', 'keyboard_arrow_down'],
   chevronUp: ['chevron.up', 'keyboard_arrow_up'],
   clear: ['xmark.circle.fill', 'cancel'],
+  clock: ['clock', 'schedule'],
   close: ['xmark', 'close'],
   comment: ['bubble.left', 'chat_bubble_outline'],
   edit: ['pencil', 'edit'],
