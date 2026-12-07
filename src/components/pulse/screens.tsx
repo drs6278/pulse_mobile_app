@@ -1,8 +1,6 @@
-import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { PulseColors as C, PulseImages as Images, PulseSpacing } from '@/constants/pulse-theme';
 import { createEvent, defaultEventDraft, type EventDraft } from '@/lib/event-create';
@@ -49,18 +47,17 @@ export function SearchScreen() {
 
 export { default as SavedScreen } from './saved-events-screen';
 
-function EventInfo({ map = false }: { map?: boolean }) {
+function EventInfo() {
   const s = usePulseScale();
-  return <View style={{ height: (map ? 195 : 250) * s, borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.muted, paddingTop: 9 * s, paddingLeft: 11 * s, flexDirection: 'row', gap: 15 * s }}>
-    <Photo source={map ? Images.mapEvent : Images.basketball} width={175} height={175}><View style={{ position: 'absolute', left: 12 * s, top: 12 * s }}><Tag label="Sports" /></View></Photo>
+  return <View style={{ height: 250 * s, borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.muted, paddingTop: 9 * s, paddingLeft: 11 * s, flexDirection: 'row', gap: 15 * s }}>
+    <Photo source={Images.basketball} width={175} height={175}><View style={{ position: 'absolute', left: 12 * s, top: 12 * s }}><Tag label="Sports" /></View></Photo>
     <View style={{ flex: 1, paddingTop: 11 * s }}>
       <PulseText size={24} color={C.white} lineHeight={29}>Basketball</PulseText>
       <PulseText size={16} color={C.white} lineHeight={29} style={{ marginTop: 6 * s }}>9:00pm - Junker</PulseText>
     </View>
-    {map ? <>
-      <View style={{ position: 'absolute', right: 11 * s, top: 21 * s }}><PreviewLink href="/event" label="Open basketball details"><PulseIcon name="next" /></PreviewLink></View>
-      <View accessibilityLabel="Saved event" style={{ position: 'absolute', right: 16 * s, bottom: 10 * s }}><PulseIcon name="bookmarkFilled" color={C.pink} /></View>
-    </> : <View style={{ position: 'absolute', right: 17 * s, bottom: 17 * s }}><PreviewLink href="/map" label="Preview event map"><PulseIcon name="map" /></PreviewLink></View>}
+    <View style={{ position: 'absolute', right: 17 * s, bottom: 17 * s }}>
+      <PreviewLink href="/map" label="Open event map"><PulseIcon name="map" /></PreviewLink>
+    </View>
   </View>;
 }
 
@@ -121,28 +118,6 @@ export function CreateScreen() {
   </Screen>;
 }
 
-export function MapScreen() {
-  return <Screen header={<TitleHeader title="Map" />} action="Get Directions" overlay={<MapGridOverlay />}><MapContent /></Screen>;
-}
-
-function MapGridOverlay() {
-  const s = usePulseScale();
-  const insets = useSafeAreaInsets();
-  return <Image pointerEvents="none" source={Images.mapGrid} style={{ position: 'absolute', top: insets.top + 5 * s, left: 14 * s, width: 360 * s, height: 360 * s, opacity: 0.5 }} contentFit="cover" />;
-}
-
-function MapContent() {
-  const s = usePulseScale();
-  return <View>
-    <View style={{ marginTop: 10 * s, marginLeft: 28 * s, width: 345 * s, height: 248 * s, borderRadius: 25 * s, borderWidth: 3 * s, borderColor: C.border, overflow: 'hidden' }}>
-      <Image source={Images.map} style={{ position: 'absolute', left: '-27.82%', top: 0, width: '130.47%', height: '124.55%' }} contentFit="fill" />
-      <View style={{ position: 'absolute', top: 73 * s, left: 103 * s }}><PulseIcon name="pinPink" size={32} color={C.pink} /></View>
-    </View>
-    <View style={{ marginTop: 22 * s, marginLeft: 36 * s, height: 48 * s, flexDirection: 'row', alignItems: 'center', gap: 16 * s }}><PulseIcon name="pin" /><PulseText size={16} color={C.white} lineHeight={20}>Junker main gym</PulseText></View>
-    <View style={{ marginTop: 22 * s, marginRight: 6 * s }}><EventInfo map /></View>
-  </View>;
-}
-
 const previews = [
   ['/', 'Home Dashboard'], ['/categories', 'Browse Categories'], ['/filters', 'Filter & Sort'],
   ['/search', 'Search Results'], ['/saved', 'Saved Events'], ['/event', 'Event Details'],
@@ -157,7 +132,7 @@ export function ScreensIndex() {
 function PreviewContent() {
   const s = usePulseScale();
   return <View style={{ padding: 20 * s, gap: 12 * s }}>
-    <PulseText font="regular" color={C.muted} style={{ marginBottom: 8 * s }}>Calendar, imports, live event RSVPs, event browsing, event creation and saved events use Supabase. Map details remain previews.</PulseText>
+    <PulseText font="regular" color={C.muted} style={{ marginBottom: 8 * s }}>Calendar, imports, live event RSVPs, event browsing, event creation and saved events use Supabase. The event map uses live results.</PulseText>
     {previews.map(([href, label]) => <PreviewLink key={href} href={href} label={label} style={{ backgroundColor: C.surface, padding: 16 * s, borderRadius: 14 * s, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><PulseText size={18}>{label}</PulseText><PulseIcon name="next" size={24} color={C.pink} /></PreviewLink>)}
   </View>;
 }

@@ -1,12 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DateTime } from 'luxon';
 
+import { httpsLink, type EventPlace } from './event-map';
 import { eventCategories } from './event-filters';
 import { defaultPreferences, toLocal, validZone, wallTime } from './schedule/time';
 
 export type EventDraft = {
   title: string;
   location: string;
+  place?: EventPlace | null;
   category: typeof eventCategories[number];
   timezone: string;
   start_local: string;
@@ -33,6 +35,9 @@ export function validateEventDraft(draft: EventDraft, now = Date.now()): string[
   if (!draft.title.trim() || draft.title.trim().length > 200) errors.push('Title must contain 1–200 characters.');
   // Mirrors the hosted events_location_check constraint.
   if (!draft.location.trim() || draft.location.trim().length > 300) errors.push('Location must contain 1–300 characters.');
+  if (draft.place?.kind === 'physical' && (!Number.isFinite(draft.place.latitude) || Math.abs(draft.place.latitude) > 90
+    || !Number.isFinite(draft.place.longitude) || Math.abs(draft.place.longitude) > 180)) errors.push('Choose a valid map pin.');
+  if (draft.place?.kind === 'online' && draft.place.url && !httpsLink(draft.place.url)) errors.push('Enter a valid HTTPS join link.');
   if (!eventCategories.includes(draft.category)) errors.push('Choose a category.');
   if (![0, 18, 21].includes(draft.age_min ?? 0)) errors.push('Choose a valid age restriction.');
   if (draft.visibility && !['public', 'club_only', 'private'].includes(draft.visibility)) errors.push('Choose a valid visibility.');
@@ -51,6 +56,7 @@ export function eventRow(draft: EventDraft) {
   return {
     title: draft.title.trim(),
     location: draft.location.trim(),
+    ...(draft.place !== undefined ? { pulse_place: draft.place?.kind === 'online' && draft.place.url ? { ...draft.place, url: draft.place.url.trim() } : draft.place } : {}),
     category: draft.category,
     event_date: draft.start_local.slice(0, 10),
     pulse_starts_at: start.toUTC().toISO()!,
@@ -67,9 +73,15 @@ export function eventCreateError(error: unknown) {
   return value?.message || 'Unable to connect. Your event was not posted; retry safely.';
 }
 
+export function validateNewEventDraft(draft: EventDraft) {
+  const errors = validateEventDraft(draft);
+  if (!draft.place) errors.push('Choose a campus venue, place a pin, or mark the event online.');
+  return errors;
+}
+
 // The owner and ID are assigned by the database (see the event-creation migration).
 export async function createEvent(client: SupabaseClient, draft: EventDraft) {
-  const errors = validateEventDraft(draft);
+  const errors = validateNewEventDraft(draft);
   if (errors.length) throw new Error(errors.join('\n'));
   const { data, error } = await client.from('events').insert(eventRow(draft)).select('id::text').single<{ id: string }>();
   if (error) throw new Error(eventCreateError(error));

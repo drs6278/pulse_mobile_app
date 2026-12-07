@@ -1,7 +1,7 @@
 import { Image, type ImageSource } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Link, router, type Href } from 'expo-router';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import {
   Pressable,
   RefreshControl,
@@ -9,6 +9,7 @@ import {
   StyleSheet,
   TextInput,
   View,
+  type ScrollViewInstance,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -54,13 +55,14 @@ export function ScreenHeader({ title, close, back = true, right }: { title: stri
 
 export const TitleHeader = ScreenHeader;
 
-export function SearchHeader({ query = 'Search events' }: { query?: string; home?: boolean }) {
+export function SearchHeader({ query = 'Search events', home }: { query?: string; home?: boolean }) {
   const { titleSearch, setTitleSearch } = useEvents();
   return <View style={[styles.header, styles.rootHeader]}>
     <View style={styles.search}>
       <PulseIcon name="search" size={20} />
       <TextInput accessibilityLabel="Search events by title" value={titleSearch} placeholder={query} placeholderTextColor={C.textMuted} returnKeyType="search" autoCorrect={false} onChangeText={setTitleSearch} style={styles.searchInput} />
     </View>
+    {home && <IconButton icon="map" href="/map" label="Open event map" />}
     <IconButton icon="filter" href="/filters" label="Filter and sort" />
     <HeaderActions />
   </View>;
@@ -76,7 +78,7 @@ export function BottomBar({ active }: { active?: Tab }) {
   </View>;
 }
 
-export function Screen({ children, header, activeTab, bottomBar = false, action, actionHref, onAction, footer, overlay, scroll = true, onRefresh, refreshing = false }: {
+export function Screen({ children, header, activeTab, bottomBar = false, action, actionHref, onAction, footer, overlay, scroll = true, scrollRef, onRefresh, refreshing = false }: {
   children: ReactNode;
   header: ReactNode;
   activeTab?: Tab;
@@ -88,12 +90,13 @@ export function Screen({ children, header, activeTab, bottomBar = false, action,
   onAction?: () => void;
   overlay?: ReactNode;
   scroll?: boolean;
+  scrollRef?: Ref<ScrollViewInstance>;
   onRefresh?: () => void;
   refreshing?: boolean;
 }) {
   return <View style={styles.backdrop}><SafeAreaView edges={['top', 'bottom']} style={styles.screen}>
     {header}
-    {scroll ? <ScrollView refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.accent} /> : undefined} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={styles.fill} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+    {scroll ? <ScrollView ref={scrollRef} refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={C.accent} /> : undefined} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" style={styles.fill} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       {children}
     </ScrollView> : <View style={styles.fill}>{children}</View>}
     {footer ? <View style={styles.footer}>{footer}</View>

@@ -1,11 +1,12 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, View } from 'react-native';
+import { ActivityIndicator, Linking, View } from 'react-native';
 
 import { PulseColors as C, PulseRadius, PulseSpacing } from '@/constants/pulse-theme';
 import { useEventPermission } from '@/hooks/use-event-permission';
 import { communityRpc, summaries, type Engagement } from '@/lib/community';
 import { fetchEventById, type PulseEvent } from '@/lib/event-query';
+import { directionsUrl, eventPin, httpsLink } from '@/lib/event-map';
 import { eventWhen } from '@/lib/event-time';
 import { goingCount } from '@/lib/rsvp-repository';
 import { supabase } from '@/lib/supabase';
@@ -118,9 +119,20 @@ function EventInfoCard({ event, revision }: { event: PulseEvent; revision: numbe
   const when = eventWhen(event);
   const fit = useScheduleFit(event);
   const fitLine = fit && !event.pulse_cancelled ? fitDetail[fit] : null;
+  const pin = eventPin(event);
+  const joinUrl = event.pulse_place?.kind === 'online' ? event.pulse_place.url : undefined;
+  const [linkError, setLinkError] = useState('');
+  function openLink(url: string) {
+    setLinkError('');
+    void Linking.openURL(url).catch(() => setLinkError('Unable to open the link.'));
+  }
   return <InfoCard>
     <InfoRow icon="date" title={when.date} detail={when.time} extra={fitLine} />
-    <InfoRow icon="pin" title={event.location} />
+    <InfoRow icon="pin" title={event.location}>
+      {pin && <Button compact label="Directions" onPress={() => openLink(directionsUrl(pin))} />}
+      {joinUrl && httpsLink(joinUrl) && <Button compact label="Join online" onPress={() => openLink(joinUrl)} />}
+      {!!linkError && <InlineMessage text={linkError} error />}
+    </InfoRow>
     <AttendanceRow event={event} revision={revision} />
     {event.club_id && <InfoRow icon="people" title="Hosting club" href={{ pathname: '/clubs', params: { id: event.club_id } }} />}
     {event.created_by && <InfoRow icon="account" title="Organizer profile" href={{ pathname: '/student-profile', params: { id: event.created_by } }} />}

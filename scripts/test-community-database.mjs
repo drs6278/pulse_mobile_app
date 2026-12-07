@@ -19,7 +19,7 @@ try {
  create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
  create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text references storage.buckets(id),name text,created_at timestamptz default now(),unique(bucket_id,name));
  alter table storage.objects enable row level security; grant select,insert,delete on storage.objects to authenticated;`);
- for (const name of ['202610190001_scheduling','202610210001_event_creation','202610210003_schedule_review','202610230001_profiles','202610230002_profile_setup','202610280001_event_edit_notifications','202610280002_community','202611020001_saved_events','202611080001_event_photos','202611130001_event_deletion','202611160001_club_officers','202611160002_club_visibility','202611160003_club_workflows','202611220001_club_access','202611220002_club_community']) {
+ for (const name of ['202610190001_scheduling','202610210001_event_creation','202610210003_schedule_review','202610230001_profiles','202610230002_profile_setup','202610280001_event_edit_notifications','202610280002_community','202611020001_saved_events','202611080001_event_photos','202611130001_event_deletion','202611160001_club_officers','202611160002_club_visibility','202611160003_club_workflows','202611220001_club_access','202611220002_club_community','20261206000100_event_map']) {
   await db.exec(await fs.readFile(new URL(`../supabase/migrations/${name}.sql`,import.meta.url),'utf8'));
  }
  await db.exec(`update public.private_profiles set profile_setup_completed_at=now(),age_band='21_plus'`);
@@ -96,12 +96,15 @@ try {
  await assert.rejects(db.query('select public.set_club_member_role($1,$2,$3)',[secured,bob,'admin']),/administrator/);
  await identity(alice);
  await assert.rejects(db.query('select public.set_club_member_role($1,$2,$3)',[secured,bob,'officer']),/Active member/);
- const privateEvent = (await db.query('select public.create_club_event($1,$2::jsonb) id',[secured,JSON.stringify({...draft,pulse_visibility:'club_only'})])).rows[0].id;
+ const venuePin = { kind:'physical',latitude:42.12,longitude:-79.98 };
+ const mapQuery = () => db.query("select * from public.list_pulse_map_events('2099-01-01T12:30Z','2099-01-01T13:30Z',null,null,array['Other'],'Chess')");
+ const privateEvent = (await db.query('select public.create_club_event($1,$2::jsonb) id',[secured,JSON.stringify({...draft,pulse_visibility:'club_only',pulse_place:venuePin})])).rows[0].id;
  const publicEvent = (await db.query('select public.create_club_event($1,$2::jsonb) id',[secured,JSON.stringify(draft)])).rows[0].id;
  const staysPublic = (await db.query('select public.create_club_event($1,$2::jsonb) id',[secured,JSON.stringify(draft)])).rows[0].id;
  const privateComment=(await db.query('select public.save_event_comment($1,$2) id',[privateEvent,'Members only'])).rows[0].id;
  await identity(bob);
  assert.equal((await db.query('select * from public.events where id=$1',[privateEvent])).rows.length,0);
+ assert.equal((await mapQuery()).rows.some(row => row.id === privateEvent),false);
  await assert.rejects(db.query('select public.set_event_rsvp($1,$2)',[privateEvent,'going']),/unavailable/);
  assert.equal((await db.query('select * from public.list_event_comments($1)',[privateEvent])).rows.length,0);
  await assert.rejects(db.query('select * from public.set_community_vote($1,$2,1::smallint)',['event',privateEvent]),/unavailable/);
@@ -110,6 +113,7 @@ try {
  await identity(bob);
  assert.equal((await db.query('select * from public.list_club_members($1)',[secured])).rows.length,2);
  assert.equal((await db.query('select * from public.events where id=$1',[privateEvent])).rows.length,1);
+ assert.deepEqual((await mapQuery()).rows.find(row => row.id === privateEvent)?.pulse_place,venuePin);
  await db.query('select public.set_event_rsvp($1,$2)',[privateEvent,'going']);
  await db.query('select public.set_event_rsvp($1,$2)',[privateEvent,'going']);
  await db.query('select public.set_event_rsvp($1,$2)',[publicEvent,'going']);
@@ -239,6 +243,23 @@ try {
  await db.query('select public.manage_club_invitation($1,$2,false)',[inviteOnly,bob]);
  await identity(bob);
  assert.equal((await db.query('select id from public.events where id=$1',[inviteOnly])).rows.length,0);
+ // A pin-only change bumps the revision and notifies attendees without copying the pin.
+ await identity(alice);
+ const pinnedDraft = {...draft, title:'Pinned meetup', pulse_place:venuePin};
+ const pinnedEvent = (await db.query('select public.create_club_event($1,$2::jsonb) id',[secured,JSON.stringify(pinnedDraft)])).rows[0].id;
+ await identity(bob);
+ await db.query('select public.set_event_rsvp($1,$2)',[pinnedEvent,'going']);
+ await identity(alice);
+ const afterPin = {...venuePin, longitude:-79.99};
+ await db.query('select public.edit_pulse_event($1,2,$2::jsonb)',[pinnedEvent,JSON.stringify({...pinnedDraft,pulse_place:afterPin})]);
+ const pinnedRow = (await db.query('select pulse_place,pulse_revision from public.events where id=$1',[pinnedEvent])).rows[0];
+ assert.deepEqual(pinnedRow,{pulse_place:afterPin,pulse_revision:3});
+ await db.exec('reset role');
+ const notices = await db.query('select changes from public.event_notifications where event_id=$1 and user_id=$2',[pinnedEvent,bob]);
+ assert.deepEqual(notices.rows,[{changes:{location:{before:'Hall',after:'Hall'}}}]);
+ await identity(alice);
+ await db.query('select public.edit_pulse_event($1,3,$2::jsonb)',[pinnedEvent,JSON.stringify({...draft,title:'Pinned meetup',location:'Another hall'})]);
+ assert.equal((await db.query('select pulse_place from public.events where id=$1',[pinnedEvent])).rows[0].pulse_place,null);
  // Restrictive visibility also composes with an existing anonymous public-read policy.
  await db.exec('reset role; grant select on public.events to anon; create policy anonymous_event_read on public.events for select to anon using(true);');
  await db.exec('set role anon');

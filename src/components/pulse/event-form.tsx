@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, TextInput, View, type TextInputProps } from 'rea
 import { PulseColors as C, PulseRadius, PulseSpacing, PulseType } from '@/constants/pulse-theme';
 import type { EventDraft } from '@/lib/event-create';
 import { eventCategories } from '@/lib/event-filters';
+import { EventLocationPicker } from './event-location-picker';
 import { EventDateTimeFields } from './event-date-time-fields';
 import { InfoCard, InfoRow } from './ui/info-card';
 import { SegmentedControl } from './ui/segmented-control';
@@ -31,7 +32,14 @@ export function EventFormFields({ draft, busy, change }: { draft: EventDraft; bu
     </View>
     <InfoCard>
       <InfoRow icon="date"><EventDateTimeFields draft={draft} disabled={busy} onChange={change} /></InfoRow>
-      <InfoRow icon="pin"><InlineField label="Location" placeholder="Add a location" value={draft.location} onChangeText={location => change({ location })} editable={!busy} maxLength={300} /></InfoRow>
+      <InfoRow icon="pin">
+        <EventLocationPicker draft={draft} busy={busy} change={change} />
+        {draft.place?.kind === 'online'
+          ? <InlineField label="Join link" placeholder="Optional HTTPS join link" value={draft.place.url ?? ''} editable={!busy}
+              autoCapitalize="none" onChangeText={url => change({ place: url.trim() ? { kind: 'online', url } : { kind: 'online' } })} />
+          : <InlineField label="Location" placeholder="Add a venue name" value={draft.location} onChangeText={location =>
+              change({ location, ...(draft.place?.kind === 'physical' && draft.place.venueId ? { place: null } : {}) })} editable={!busy} maxLength={300} />}
+      </InfoRow>
       <InfoRow icon="globe">
         <InlineField label="Timezone" placeholder="America/New_York" value={draft.timezone} onChangeText={timezone => change({ timezone })} editable={!busy} autoCorrect={false} autoCapitalize="none" />
         {zone.isValid && <PulseText variant="caption" tone="muted">{zone.offsetNameLong} · {zone.offsetNameShort}</PulseText>}

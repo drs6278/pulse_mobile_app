@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { DateTime } from 'luxon';
+import type { EventPlace } from './event-map';
 import type { EventSort } from './event-filters';
 
 export type PulseEvent = {
@@ -9,6 +10,7 @@ export type PulseEvent = {
   title: string;
   event_date: string;
   location: string;
+  pulse_place?: EventPlace | null;
   category: string;
   created_by?: string | null;
   pulse_age_min?: number;
@@ -32,7 +34,10 @@ export const missingColumn = (error: { code?: string } | null) => ['42703', 'PGR
 // Loads one event with as much detail as the server supports. `allowBasic`
 // accepts servers without scheduling columns, for read-only screens.
 export async function fetchEventById(client: SupabaseClient, id: string, signal: AbortSignal, { allowBasic = false } = {}) {
-  const attempts = [`${eventDetailsColumns},${eventPhotoColumn},pulse_visibility`, `${eventDetailsColumns},${eventPhotoColumn}`, eventDetailsColumns, ...(allowBasic ? [eventColumns] : [])];
+  const photoDetails = `${eventDetailsColumns},${eventPhotoColumn}`;
+  const visibilityDetails = `${photoDetails},pulse_visibility`;
+  const attempts = [`${visibilityDetails},pulse_place`, visibilityDetails, photoDetails, eventDetailsColumns,
+    ...(allowBasic ? [eventColumns] : [])];
   for (const [index, columns] of attempts.entries()) {
     const { data, error } = await client.from('events').select(columns).eq('id', id).abortSignal(signal).maybeSingle<PulseEvent>();
     if (!error) return data;

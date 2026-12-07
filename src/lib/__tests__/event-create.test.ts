@@ -39,7 +39,7 @@ describe('event creation', () => {
     const select = jest.fn().mockReturnValue({ single });
     const insert = jest.fn().mockReturnValue({ select });
     const client = { from: jest.fn().mockReturnValue({ insert }) } as unknown as SupabaseClient;
-    await expect(createEvent(client, draft)).resolves.toBe('42');
+    await expect(createEvent(client, { ...draft, place: { kind: 'physical', latitude: 42.12, longitude: -79.98 } })).resolves.toBe('42');
     const row = insert.mock.calls[0][0] as Record<string, unknown>;
     expect(row).not.toHaveProperty('id'); expect(row).not.toHaveProperty('created_by');
     jest.useRealTimers();

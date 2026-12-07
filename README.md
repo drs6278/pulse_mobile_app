@@ -66,3 +66,9 @@ Checks: `npm run lint`, `npm run typecheck`, `npm test`, and `npm run test:datab
 ## Schedule import and editing completion
 
 Editable ICS/CSV previews, private temporary uploads, conflict warnings, entry management, and clear-schedule support are implemented. Apply the additional migration, deploy both Edge Functions, and configure source cleanup before using file imports. See [Schedule review deployment and validation](docs/SCHEDULE_REVIEW.md). Image/PDF imports are deferred.
+
+## Event map setup
+
+Apply the event-map migration before releasing the updated clients. The web basemap uses [OpenFreeMap](https://openfreemap.org/quick_start/) with MapLibre and requires no API key. Run `npm run web` for local web testing, or `npx expo export --platform web` for static hosting. Expo Go includes the native map renderer. For standalone Android, set `GOOGLE_MAPS_ANDROID_API_KEY` at build time and restrict it in Google Cloud to the app package and its signing certificate.
+
+Campus venue names come from the [Behrend campus map](https://behrend.psu.edu/map). Coordinates come from [Penn State building data](https://mapservices.pasda.psu.edu/server/rest/services/pasda/PSU_CommonwealthCampuses/MapServer/10) and [OpenStreetMap contributors](https://www.openstreetmap.org/copyright).

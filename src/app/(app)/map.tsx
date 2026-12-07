@@ -1,1 +1,1 @@
-export { MapScreen as default } from '@/components/pulse/screens';
+export { EventMapScreen as default } from '@/components/pulse/event-discovery';

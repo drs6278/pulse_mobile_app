@@ -9,7 +9,7 @@ import { useAuth } from '@/providers/auth-provider';
 import { useEvents } from '@/providers/events-provider';
 import { useRSVPs } from '@/providers/rsvp-provider';
 import { useSavedEvents } from '@/providers/saved-events-provider';
-import { defaultEventDraft, eventRow, validateEventDraft } from '@/lib/event-create';
+import { defaultEventDraft, eventRow, validateNewEventDraft } from '@/lib/event-create';
 import { EventFormFields } from './event-form';
 import { ClubEventVisibility } from './club-event-visibility';
 import { Screen, TitleHeader } from './ui';
@@ -109,7 +109,7 @@ function ClubSession({ id }: { id?: string }) {
           </>}
           {admin && <ProfileButton label="Delete club" danger disabled={busy} onPress={() => confirm('Delete this club and cancel its future events? Existing discussions are retained subject to event access rules.', 'Confirm club deletion', () => communityRpc('delete_club', { p_club: club.id }))} />}
           {eventDraft && manager && <><EventFormFields draft={eventDraft} busy={busy} change={changes => setEventDraft({ ...eventDraft, ...changes })} /><ClubEventVisibility value={eventDraft.visibility} disabled={busy} onChange={visibility => setEventDraft({ ...eventDraft, visibility })} />
-            <ProfileButton label="Publish club event" disabled={busy} onPress={() => void run(async () => { const errors = validateEventDraft(eventDraft); if (errors.length) throw new Error(errors.join('\n')); const eventId = await communityRpc<string>('create_club_event', { p_club: club.id, p_draft: eventRow(eventDraft) }); if (alive.current) { setEventDraft(null); router.push({ pathname: '/event', params: { id: eventId } }); } })} /><ProfileButton label="Cancel event draft" disabled={busy} onPress={() => setEventDraft(null)} />
+            <ProfileButton label="Publish club event" disabled={busy} onPress={() => void run(async () => { const errors = validateNewEventDraft(eventDraft); if (errors.length) throw new Error(errors.join('\n')); const eventId = await communityRpc<string>('create_club_event', { p_club: club.id, p_draft: eventRow(eventDraft) }); if (alive.current) { setEventDraft(null); router.push({ pathname: '/event', params: { id: eventId } }); } })} /><ProfileButton label="Cancel event draft" disabled={busy} onPress={() => setEventDraft(null)} />
           </>}
         </>}
         <ProfileText title>Upcoming events</ProfileText>{data.events.map(event => <ProfileLink key={event.id} href={{ pathname: '/event', params: { id: event.id } }} label={event.title} />)}
